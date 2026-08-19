@@ -17,7 +17,7 @@ IDXGISwapChain4* swapChain = nullptr;
 ID3D12DescriptorHeap* rtvHeap = nullptr;
 ID3D12Resource* renderTargets[FRAME_COUNT] = {};
 ID3D12CommandAllocator* cmdAllocs[FRAME_COUNT] = {};
-ID3D12GraphicsCommandList* cmdLists[FRAME_COUNT] = {};
+ID3D12GraphicsCommandList* cmdList = nullptr;
 
 ID3D12RootSignature* rootSignature = nullptr;
 ID3D12PipelineState* pipelineState = nullptr;
@@ -82,10 +82,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
         rtvHandle.ptr += rtvSize;
 
         device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&cmdAllocs[i]));
-
-        device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAllocs[i], nullptr, IID_PPV_ARGS(&cmdLists[i]));
-        cmdLists[i]->Close();
     }
+    device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, cmdAllocs[frameIndex], nullptr, IID_PPV_ARGS(&cmdList));
+    cmdList->Close();
 
     device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
     fenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
@@ -185,7 +184,7 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     }
 
     cmdAllocs[frameIndex]->Reset();
-    cmdLists[frameIndex]->Reset(cmdAllocs[frameIndex], nullptr);
+    cmdList->Reset(cmdAllocs[frameIndex], nullptr);
 
     D3D12_RESOURCE_BARRIER rtvBarrier = {};
     rtvBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -193,17 +192,17 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     rtvBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
     rtvBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
     rtvBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    cmdLists[frameIndex]->ResourceBarrier(1, &rtvBarrier);
+    cmdList->ResourceBarrier(1, &rtvBarrier);
 
     UINT rtvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtvHandle.ptr += (size_t)frameIndex * rtvSize;
 
     const float clearColor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    cmdLists[frameIndex]->ClearRenderTargetView(rtvHandle, clearColor, 0, nullptr);
+    cmdList->ClearRenderTargetView(rtvHandle, clearColor, 0, nullptr);
 
-    cmdLists[frameIndex]->SetGraphicsRootSignature(rootSignature);
-    cmdLists[frameIndex]->SetPipelineState(pipelineState);
+    cmdList->SetGraphicsRootSignature(rootSignature);
+    cmdList->SetPipelineState(pipelineState);
 
     D3D12_VIEWPORT viewport = {};
     viewport.TopLeftX = 0.0f;
@@ -219,22 +218,22 @@ SDL_AppResult SDL_AppIterate(void* appstate)
     scissorRect.right = 800;
     scissorRect.bottom = 600;
 
-    cmdLists[frameIndex]->RSSetViewports(1, &viewport);
-    cmdLists[frameIndex]->RSSetScissorRects(1, &scissorRect);
+    cmdList->RSSetViewports(1, &viewport);
+    cmdList->RSSetScissorRects(1, &scissorRect);
 
-    cmdLists[frameIndex]->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
+    cmdList->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
 
-    cmdLists[frameIndex]->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmdLists[frameIndex]->IASetVertexBuffers(0, 1, &vertexBufferView);
+    cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmdList->IASetVertexBuffers(0, 1, &vertexBufferView);
 
-    cmdLists[frameIndex]->DrawInstanced(3, 1, 0, 0);
+    cmdList->DrawInstanced(3, 1, 0, 0);
 
     rtvBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     rtvBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    cmdLists[frameIndex]->ResourceBarrier(1, &rtvBarrier);
+    cmdList->ResourceBarrier(1, &rtvBarrier);
 
-    cmdLists[frameIndex]->Close();
-    ID3D12CommandList* lists[] = { cmdLists[frameIndex] };
+    cmdList->Close();
+    ID3D12CommandList* lists[] = { cmdList };
     cmdQueue->ExecuteCommandLists(1, lists);
 
     swapChain->Present(1, 0);
@@ -285,11 +284,11 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result)
     fence->Release();
     fence = nullptr;
 
+    cmdList->Release();
+    cmdList = nullptr;
+
     for (UINT i = 0; i < FRAME_COUNT; i++)
     {
-        cmdLists[i]->Release();
-        cmdLists[i] = nullptr;
-
         cmdAllocs[i]->Release();
         cmdAllocs[i] = nullptr;
 
